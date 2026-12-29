@@ -421,7 +421,7 @@ ColumnLayout {
                     Layout.fillWidth:true
                     VButton {
                         objectName:"colour-lut-import"
-                        text:qsTr("导入 .cube…");ghost:true
+                        text:qsTr("导入 LUT (.cube / .lut)…");ghost:true
                         onClicked:panel.api.importLutDialog()
                     }
                     Item {Layout.fillWidth:true}
@@ -433,7 +433,7 @@ ColumnLayout {
                     onPicked:id=>panel.api.setColourOption("lutInputSpace",Number(id))
                 }
                 Text {
-                    Layout.fillWidth:true;text:qsTr("导入的 .cube 保存在程序目录 runtime_local/luts，导出也使用同一份。")
+                    Layout.fillWidth:true;text:qsTr("导入的 .cube / .lut 保存在程序目录 runtime_local/luts，导出也使用同一份。")
                     color:Theme.t3;font.pixelSize:11;wrapMode:Text.WordWrap
                 }
                 }
