@@ -20,11 +20,18 @@ struct ColorLutData {
 // LUT_3D_SIZE / DOMAIN_MIN / DOMAIN_MAX / comments and the numeric rows; rejects
 // anything else (bad counts, NaN, non-monotonic domain) with size == 0.
 ColorLutData parseCube(std::string_view text);
+// Akiko AI .lut parser: magic line "AILUT<n>" then JSON carrying per-scene
+// 33^3 (or 17^3) base64-uint8 color tables (red index fastest, same convention
+// as .cube). The LUT texture path has no per-frame scene stats, so the 12
+// scene tables are blended with fixed weights into one grid; the AI brain,
+// detail and line tables in the file are not applied by this path. Rejects
+// anything without the magic or a complete, correctly sized table set.
+ColorLutData parseAiLut(std::string_view text);
 // Re-samples a parsed LUT so its domain starts at 0 and spans 1, which is what
 // the shader assumes; identity when the domain already is 0..1.
 ColorLutData normalizeCubeDomain(const ColorLutData& lut);
 
-// User-facing store: every imported .cube lives as a file under
+// User-facing store: every imported .cube / .lut lives as a file under
 // <applicationRoot>/runtime_local/luts with a manifest line (name, size, bytes,
 // SHA-256, origin) so the same folder can be resolved by the export worker.
 class ColorLutStore {
