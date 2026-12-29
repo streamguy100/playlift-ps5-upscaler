@@ -370,8 +370,8 @@ QVariantList QmlPlayerBridge::colourLooks() const {
     return out;
 }
 void QmlPlayerBridge::importLutDialog() {
-    const QString path = QFileDialog::getOpenFileName(nullptr, tr("导入 .cube LUT"), QString(),
-                                                      tr("Cube LUT (*.cube);;所有文件 (*.*)"));
+    const QString path = QFileDialog::getOpenFileName(nullptr, tr("导入 LUT (.cube / .lut)"), QString(),
+                                                      tr("LUT (*.cube *.lut);;Cube LUT (*.cube);;AI LUT (*.lut);;所有文件 (*.*)"));
     if (!path.isEmpty()) importLut(path);
 }
 bool QmlPlayerBridge::importLut(const QString& path) {
