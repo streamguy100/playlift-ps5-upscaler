@@ -401,7 +401,21 @@ bool QmlPlayerBridge::setColourLut(const QString& name) {
     if (!c.setLutName(name.toStdWString())) { emit notice(tr("LUT 名称过长"), true); return false; }
     if (c.lutStrength <= 0.0f) c.lutStrength = 100.0f;
     c.enabled = true;
-    return commitColour(c);
+    // AI .lut overlay layer: its scene tables are display-referred (sRGB),
+    // unlike creative .cube LUTs that default to Cineon log. Left on Cineon
+    // the overlay washes to near-invisible in preview and pop-out, and a
+    // bypassed LUT section (eye toggle) silently zeroes its strength.
+    // Selecting a .lut therefore turns its layer fully on: sRGB input
+    // space, full strength, section bypass cleared.
+    const bool aiLut = name.endsWith(QStringLiteral(".lut"), Qt::CaseInsensitive);
+    if (aiLut) {
+        c.lutInputSpace = engine::ColorSettings::kLutInputSrgb;
+        c.lutStrength = 100.0f;
+        c.groupBypassMask &= ~(1u << 6);
+    }
+    const bool applied = commitColour(c);
+    if (applied && aiLut) emit notice(tr("AI .lut overlay ON: %1 (preview + pop-out)").arg(name), false);
+    return applied;
 }
 bool QmlPlayerBridge::saveColourLook(const QString& name, bool replace) {
     const QString trimmed = name.trimmed();

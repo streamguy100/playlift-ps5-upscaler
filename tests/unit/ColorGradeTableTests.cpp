@@ -149,6 +149,13 @@ int main(){
         s.setLutName(L"film.cube");s.lutStrength=75;
         const auto withLut=ColorGradeTables::bake(s);
         check(std::abs(withLut.lutStrength-0.75f)<1e-6f,"lut strength normalises to 0..1 when a lut is selected");
+        check(withLut.lutInputSpace==ColorSettings::kLutInputCineon,"cube lut keeps its declared input space");
+        // AI .lut overlay layer: display-referred tables always sample in
+        // sRGB space, even when a restored preset carries Cineon.
+        s.setLutName(L"GTA6_RealisticAI_MAXED.lut");s.lutInputSpace=ColorSettings::kLutInputCineon;
+        const auto aiLut=ColorGradeTables::bake(s);
+        check(aiLut.lutInputSpace==ColorSettings::kLutInputSrgb,"ai .lut overlays in srgb space");
+        check(std::abs(aiLut.lutStrength-0.75f)<1e-6f,"ai .lut strength still normalises");
     }
     // 10. Black & white mixer: the eight 黑白 rows must not be inert sliders.
     // The per-band weight is baked into the hue table's alpha channel and the

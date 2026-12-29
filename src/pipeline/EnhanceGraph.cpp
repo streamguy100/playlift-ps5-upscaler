@@ -434,7 +434,7 @@ bool EnhanceGraph::createAdditionalColorResources(){
             // Ingress has already tone-mapped HDR -> SDR here. Validate against
             // the texture being graded, not the source's original transfer.
             // SDR -> RTX Video HDR also grades SDR before that later conversion.
-            const bool mismatch=desc_.hdrWorking()?settings.lutInputSpace==engine::ColorSettings::kLutInputSrgb:settings.lutInputSpace==engine::ColorSettings::kLutInputPq;
+            const bool mismatch=!settings.lutNameString().ends_with(L".lut")&&(desc_.hdrWorking()?settings.lutInputSpace==engine::ColorSettings::kLutInputSrgb:settings.lutInputSpace==engine::ColorSettings::kLutInputPq);
             engine::ColorLutData lut;
             const engine::ColorLutStore store(runtime::userDataDirectory());
             if(mismatch||!store.resolve(settings.lutNameString(),lut)||!lut.valid()||!instance->setLut(context_.device(),lut.rgb.data(),unsigned(lut.size))){
@@ -473,7 +473,7 @@ bool EnhanceGraph::createNodeColorResources(){
             if(!instance->initialize(context_.device(),ring_->slotCount()))return false;
             instance->refresh(settings);
             if(settings.hasLut()){
-                const bool mismatch=desc_.hdrWorking()?settings.lutInputSpace==engine::ColorSettings::kLutInputSrgb:settings.lutInputSpace==engine::ColorSettings::kLutInputPq;
+                const bool mismatch=!settings.lutNameString().ends_with(L".lut")&&(desc_.hdrWorking()?settings.lutInputSpace==engine::ColorSettings::kLutInputSrgb:settings.lutInputSpace==engine::ColorSettings::kLutInputPq);
                 engine::ColorLutData lut;
                 const engine::ColorLutStore store(runtime::userDataDirectory());
                 if(mismatch||!store.resolve(settings.lutNameString(),lut)||!lut.valid()||!instance->setLut(context_.device(),lut.rgb.data(),unsigned(lut.size))){
@@ -1352,7 +1352,9 @@ bool EnhanceGraph::createResources()
             // values that mean something else than the LUT author assumed.
             const bool hdrContent=desc_.hdrInput;
             const int space=desc_.color.lutInputSpace;
-            const bool mismatch=hdrContent?(space==engine::ColorSettings::kLutInputSrgb):(space==engine::ColorSettings::kLutInputPq);
+            // AI .lut overlays in sRGB space by design (see ColorGradeTables::bake):
+            // never reject it for the declared input space.
+            const bool mismatch=!desc_.color.lutNameString().ends_with(L".lut")&&(hdrContent?(space==engine::ColorSettings::kLutInputSrgb):(space==engine::ColorSettings::kLutInputPq));
             if(mismatch){
                 colorLutNotice_=hdrContent?L"LUT 已禁用：HDR 内容不能使用 sRGB 显示参考输入空间（改选 Cineon Log 或 PQ）"
                                         :L"LUT 已禁用：SDR 内容不能使用 PQ 输入空间（改选 Cineon Log 或 sRGB 显示参考）";

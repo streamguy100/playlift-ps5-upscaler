@@ -160,7 +160,11 @@ ColorGradeTables ColorGradeTables::bake(const engine::ColorSettings& s){
     out.saturation=s.saturation;
     out.vibrance=s.vibrance;
     out.lutStrength=s.hasLut()?std::clamp(s.lutStrength/100.0f,0.0f,1.0f):0.0f;
-    out.lutInputSpace=s.lutInputSpace;
+    // AI .lut scene tables are display-referred: always sample them in sRGB
+    // space (the overlay layer), whatever input space a restored preset
+    // carries. .cube LUTs keep their declared space untouched.
+    out.lutInputSpace=(s.hasLut()&&s.lutNameString().ends_with(L".lut"))
+        ?engine::ColorSettings::kLutInputSrgb:s.lutInputSpace;
     out.blackWhite=s.blackWhite;
     if(!s.enabled||s.neutral()){
         for(int i=0;i<kCurveEntries;++i){
