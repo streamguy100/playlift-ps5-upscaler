@@ -21,6 +21,39 @@ std::string cube3d(int size,bool halve=true){
     }
     return text;
 }
+
+std::string base64(const std::string& bytes){
+    static const char* digits="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for(std::size_t i=0;i<bytes.size();i+=3){
+        const int remaining=int(bytes.size()-i);
+        unsigned value=unsigned(uint8_t(bytes[i]))<<16;
+        if(remaining>1)value|=unsigned(uint8_t(bytes[i+1]))<<8;
+        if(remaining>2)value|=unsigned(uint8_t(bytes[i+2]));
+        out.push_back(digits[(value>>18)&63]);
+        out.push_back(digits[(value>>12)&63]);
+        out.push_back(remaining>1?digits[(value>>6)&63]:'=');
+        out.push_back(remaining>2?digits[value&63]:'=');
+    }
+    return out;
+}
+std::string aiLut(int size){
+    // Day table all 255, every other scene all 0: the fixed-weight blend must
+    // land on the day weight (0.30) at every grid point.
+    const std::size_t count=std::size_t(size)*std::size_t(size)*std::size_t(size)*3;
+    const char* scenes[]={"day","golden","sunset","bluehour","night","neon","rain","fog",
+                          "indoor_warm","indoor_cool","tunnel","fire"};
+    std::string text="AILUT4\n{\"name\":\"test ai lut\",\"scene_tables_"+
+        std::to_string(size)+"cube_base64_uint8\":{";
+    bool first=true;
+    for(const char* scene:scenes){
+        if(!first)text+=",";
+        first=false;
+        text+="\""+std::string(scene)+"\":\""+
+            base64(std::string(count,scene==std::string("day")?char(255):char(0)))+"\"";
+    }
+    return text+"}}";
+}
 }
 int wmain(int argc,wchar_t** argv){
     if(argc!=2){std::printf("usage: color_lut_tests <tempdir>\n");return 2;}
@@ -85,6 +118,30 @@ int wmain(int argc,wchar_t** argv){
         std::wstring badName;std::string badError;
         check(!store.importFile(bad,badName,badError)&&!badError.empty(),"import rejects a malformed cube");
         check(!store.resolve(L"../escape.cube",resolved),"resolve refuses names with path separators");
+    }
+
+    // 7. AI .lut files parse next to .cube: magic + JSON scene tables blend
+    //    into one grid, and the store imports/lists/resolves them by name.
+    {
+        const auto lut=parseAiLut(aiLut(17));
+        check(lut.valid()&&lut.size==17,"parses an AILUT file with 17^3 scene tables");
+        check(std::abs(lut.rgb[0]-0.30f)<1e-6f&&std::abs(lut.rgb[lut.rgb.size()-1]-0.30f)<1e-6f,
+            "scene tables blend with the fixed day weight");
+        check(lut.title=="test ai lut","AILUT title comes from the JSON name");
+        check(!parseAiLut("NOPE4\n{}").valid(),"missing AILUT magic is rejected");
+        check(!parseAiLut("AILUT4\n{}").valid(),"AILUT without scene tables is rejected");
+        const auto source=directory/"probe.lut";
+        std::ofstream(source,std::ios::binary)<<aiLut(17);
+        ColorLutStore store(directory);
+        std::wstring name;std::string error;
+        check(store.importFile(source,name,error)&&name==L"probe.lut","import accepts a .lut file");
+        const auto names=store.list();
+        check(names.size()==2&&names[0]==L"halve.cube"&&names[1]==L"probe.lut",
+            "list reports .cube and .lut side by side");
+        ColorLutData resolved;
+        check(store.resolve(name,resolved)&&resolved.size==17,"resolve returns the blended .lut grid");
+        check(store.validName(L"a.lut")&&store.validName(L"a.cube")&&!store.validName(L"a.txt"),
+            "validName accepts .lut and .cube only");
     }
     if(failures){std::printf("FAIL: colour lut (%d checks)\n",failures);return 1;}
     std::printf("PASS: colour lut parsing, domain normalisation and store\n");
