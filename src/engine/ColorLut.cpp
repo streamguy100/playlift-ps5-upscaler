@@ -47,6 +47,45 @@ void sampleGrid(const ColorLutData& lut,double r,double g,double b,float out[3])
         out[c]=float(value);
     }
 }
+bool decodeBase64(std::string_view text,std::vector<uint8_t>& out){
+    static const auto value=[](char c)->int{
+        if(c>='A'&&c<='Z')return c-'A';
+        if(c>='a'&&c<='z')return c-'a'+26;
+        if(c>='0'&&c<='9')return c-'0'+52;
+        if(c=='+')return 62;
+        if(c=='/')return 63;
+        return -1;
+    };
+    out.clear();
+    out.reserve(text.size()*3/4+3);
+    int accumulator=0,bits=0;
+    for(char c:text){
+        if(c=='=')break;
+        const int digit=value(c);
+        if(digit<0)return false;
+        accumulator=(accumulator<<6)|digit;
+        bits+=6;
+        if(bits>=8){
+            bits-=8;
+            out.push_back(uint8_t((accumulator>>bits)&0xFF));
+        }
+    }
+    return true;
+}
+// Extracts the string value of "key":"..." starting the search at `from`.
+bool jsonStringValue(std::string_view text,std::string_view key,std::size_t from,std::string_view& value){
+    const std::string needle="\""+std::string(key)+"\"";
+    const auto keyAt=text.find(needle,from);
+    if(keyAt==std::string_view::npos)return false;
+    const auto colon=text.find(':',keyAt+needle.size());
+    if(colon==std::string_view::npos)return false;
+    const auto open=text.find('"',colon+1);
+    if(open==std::string_view::npos)return false;
+    const auto close=text.find('"',open+1);
+    if(close==std::string_view::npos)return false;
+    value=text.substr(open+1,close-open-1);
+    return true;
+}
 std::string sha256Hex(const std::vector<uint8_t>& bytes){
     BCRYPT_ALG_HANDLE algorithm=nullptr;
     if(FAILED(BCryptOpenAlgorithmProvider(&algorithm,BCRYPT_SHA256_ALGORITHM,nullptr,0)))return {};
@@ -137,6 +176,48 @@ ColorLutData parseCube(std::string_view text){
     }
     return {};
 }
+ColorLutData parseAiLut(std::string_view text){
+    // Magic line first: "AILUT" followed by a version digit, then JSON.
+    const auto newline=text.find('\n');
+    if(newline==std::string_view::npos)return {};
+    const std::string magic=trim(std::string(text.substr(0,newline)));
+    if(magic.size()<6||magic.compare(0,5,"AILUT")!=0||magic[5]<'0'||magic[5]>'9')return {};
+    const std::string_view json=text.substr(newline+1);
+    // Per-scene tables; 33^3 in current files, 17^3 in earlier ones.
+    struct SceneWeight{const char* name;double weight;};
+    static const SceneWeight scenes[]={
+        {"day",0.30},{"golden",0.15},{"sunset",0.12},{"bluehour",0.08},
+        {"night",0.08},{"neon",0.05},{"rain",0.05},{"fog",0.04},
+        {"indoor_warm",0.05},{"indoor_cool",0.04},{"tunnel",0.02},{"fire",0.02},
+    };
+    for(const int size:{33,17}){
+        const std::string key="scene_tables_"+std::to_string(size)+"cube_base64_uint8";
+        const auto tablesAt=json.find("\""+key+"\"");
+        if(tablesAt==std::string_view::npos)continue;
+        const std::size_t expected=std::size_t(size)*std::size_t(size)*std::size_t(size)*3;
+        std::vector<double> blended(expected,0.0);
+        double weightTotal=0;
+        bool complete=true;
+        for(const auto& scene:scenes){
+            std::string_view encoded;
+            std::vector<uint8_t> table;
+            if(!jsonStringValue(json,scene.name,tablesAt,encoded)||
+               !decodeBase64(encoded,table)||table.size()!=expected){complete=false;break;}
+            for(std::size_t i=0;i<expected;++i)blended[i]+=scene.weight*double(table[i]);
+            weightTotal+=scene.weight;
+        }
+        if(!complete||weightTotal<=0)return {};
+        ColorLutData lut;
+        lut.size=size;
+        std::string_view name;
+        if(jsonStringValue(json,"name",0,name))lut.title=std::string(name);
+        lut.rgb.resize(expected);
+        for(std::size_t i=0;i<expected;++i)
+            lut.rgb[i]=float(std::clamp(blended[i]/weightTotal/255.0,0.0,1.0));
+        return lut;
+    }
+    return {};
+}
 ColorLutData normalizeCubeDomain(const ColorLutData& lut){
     if(!lut.valid())return {};
     // The grid index i/(n-1) already corresponds to the declared DOMAIN span, so
@@ -155,7 +236,8 @@ std::vector<std::wstring> ColorLutStore::list()const{
     for(const auto& entry:std::filesystem::directory_iterator(folder_,ec)){
         if(ec)break;
         if(!entry.is_regular_file())continue;
-        if(entry.path().extension()!=L".cube")continue;
+        const auto extension=entry.path().extension();
+        if(extension!=L".cube"&&extension!=L".lut")continue;
         names.push_back(entry.path().filename().wstring());
     }
     std::sort(names.begin(),names.end());
@@ -164,21 +246,26 @@ std::vector<std::wstring> ColorLutStore::list()const{
 bool ColorLutStore::validName(std::wstring_view name)const{
     if(name.empty()||name.size()>120)return false;
     if(name.find_first_of(L"\\/:*?\"<>|")!=std::wstring_view::npos)return false;
-    return std::filesystem::path(name).extension()==L".cube";
+    const auto extension=std::filesystem::path(name).extension();
+    return extension==L".cube"||extension==L".lut";
 }
 bool ColorLutStore::importFile(const std::filesystem::path& source,std::wstring& nameOut,std::string& error)const{
     error.clear();
     std::error_code ec;
     if(!std::filesystem::exists(source,ec)){error="源文件不存在";return false;}
     const auto bytes=std::filesystem::file_size(source,ec);
-    if(ec||bytes==0||bytes>8u*1024u*1024u){error="文件为空或超过8MiB";return false;}
+    // AI .lut files carry 12 scene tables plus line/detail tables (~9MiB);
+    // .cube keeps its original 8MiB cap.
+    const bool aiLut=source.extension()==L".lut";
+    const std::uintmax_t limit=aiLut?32u*1024u*1024u:8u*1024u*1024u;
+    if(ec||bytes==0||bytes>limit){error=aiLut?"文件为空或超过32MiB":"文件为空或超过8MiB";return false;}
     std::ifstream file(source,std::ios::binary);
     if(!file){error="无法读取源文件";return false;}
     std::string text((std::istreambuf_iterator<char>(file)),std::istreambuf_iterator<char>());
-    const auto lut=parseCube(text);
-    if(!lut.valid()){error="不是有效的 .cube（尺寸/行数/数值校验失败）";return false;}
+    const auto lut=aiLut?parseAiLut(text):parseCube(text);
+    if(!lut.valid()){error=aiLut?"不是有效的 .lut（AILUT 标记/场景表校验失败）":"不是有效的 .cube（尺寸/行数/数值校验失败）";return false;}
     auto name=source.filename().wstring();
-    if(!validName(name)){error="文件名不被接受（需要 .cube，且不能包含路径分隔符）";return false;}
+    if(!validName(name)){error="文件名不被接受（需要 .cube 或 .lut，且不能包含路径分隔符）";return false;}
     std::filesystem::create_directories(folder_,ec);
     if(ec){error="无法创建 luts 目录";return false;}
     const auto target=folder_/name;
@@ -200,7 +287,7 @@ bool ColorLutStore::resolve(const std::wstring& name,ColorLutData& out)const{
     std::ifstream file(folder_/name,std::ios::binary);
     if(!file)return false;
     std::string text((std::istreambuf_iterator<char>(file)),std::istreambuf_iterator<char>());
-    out=normalizeCubeDomain(parseCube(text));
+    out=normalizeCubeDomain(std::filesystem::path(name).extension()==L".lut"?parseAiLut(text):parseCube(text));
     return out.valid();
 }
 } // namespace veyra::engine
